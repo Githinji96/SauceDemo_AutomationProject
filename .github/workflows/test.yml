@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       env:
-        description: 'Target environment to run tests against'
+        description: 'Target environment'
         required: true
         default: 'qa'
         type: choice
@@ -56,28 +56,40 @@ jobs:
           cache: maven
 
       - name: Install Google Chrome
+        if: ${{ github.event.inputs.browser == 'chrome' || github.event_name != 'workflow_dispatch' }}
         uses: browser-actions/setup-chrome@v1
 
       - name: Install Firefox
+        if: ${{ github.event.inputs.browser == 'firefox' }}
         uses: browser-actions/setup-firefox@v1
 
       - name: Install Edge
+        if: ${{ github.event.inputs.browser == 'edge' }}
         uses: browser-actions/setup-edge@v1
 
       - name: Generate config.properties from secrets
+        env:
+          QA_URL: ${{ secrets.QA_URL }}
+          STAGING_URL: ${{ secrets.STAGING_URL }}
+          LOGIN_USERNAME: ${{ secrets.LOGIN_USERNAME }}
+          LOGIN_PASSWORD: ${{ secrets.LOGIN_PASSWORD }}
+          LOGIN_USERS: ${{ secrets.LOGIN_USERS }}
         run: |
           mkdir -p src/main/resources
-          echo "qa.url=${{ secrets.QA_URL }}" > src/main/resources/config.properties
-          echo "staging.url=${{ secrets.STAGING_URL }}" >> src/main/resources/config.properties
-          echo "login.username=${{ secrets.LOGIN_USERNAME }}" >> src/main/resources/config.properties
-          echo "login.password=${{ secrets.LOGIN_PASSWORD }}" >> src/main/resources/config.properties
-          echo "login.users=${{ secrets.LOGIN_USERS }}" >> src/main/resources/config.properties
+
+          {
+            echo "qa.url=$QA_URL"
+            echo "staging.url=$STAGING_URL"
+            echo "login.username=$LOGIN_USERNAME"
+            echo "login.password=$LOGIN_PASSWORD"
+            echo "login.users=$LOGIN_USERS"
+          } > src/main/resources/config.properties
 
       - name: Run selected test package
         env:
-          TARGET_ENV: ${{ inputs.env || 'qa' }}
-          BROWSER: ${{ inputs.browser || 'chrome' }}
-          TEST_PACKAGE: ${{ inputs.test_package || 'all' }}
+          TARGET_ENV: ${{ github.event.inputs.env || 'qa' }}
+          BROWSER: ${{ github.event.inputs.browser || 'chrome' }}
+          TEST_PACKAGE: ${{ github.event.inputs.test_package || 'all' }}
         run: |
           echo "=================================="
           echo "SAUCEDEMO TEST EXECUTION"
@@ -86,32 +98,49 @@ jobs:
           echo "Test Package: $TEST_PACKAGE"
           echo "=================================="
 
-          if [ "$TEST_PACKAGE" = "all" ]; then
-            mvn clean test \
-              -Denv="$TARGET_ENV" \
-              -Dbrowser="$BROWSER" \
-              -Dheadless=true
+          case "$TEST_PACKAGE" in
+            all)
+              SUITE_FILE="testng-all.xml"
+              ;;
+            addToCartTests)
+              SUITE_FILE="testng-addtocart.xml"
+              ;;
+            authenticationTests)
+              SUITE_FILE="testng-authentication.xml"
+              ;;
+            *)
+              echo "Invalid test package: $TEST_PACKAGE"
+              exit 1
+              ;;
+          esac
 
-          else
-            mvn clean test \
-              -Dtest="$TEST_PACKAGE.**" \
-              -Denv="$TARGET_ENV" \
-              -Dbrowser="$BROWSER" \
-              -Dheadless=true
-          fi
+          mvn clean test \
+            -Dsurefire.suiteXmlFiles="$SUITE_FILE" \
+            -Denv="$TARGET_ENV" \
+            -Dbrowser="$BROWSER" \
+            -Dheadless=true
 
-      - name: Upload test reports as artifact
+      - name: Upload Extent HTML report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports
+          name: extent-report
+          path: reports/ExtentReport.html
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload test reports and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-and-screenshots
           path: |
             reports/
             screenshots/
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Upload surefire results as artifact
+      - name: Upload Surefire results
         if: always()
         uses: actions/upload-artifact@v4
         with:
