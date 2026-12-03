@@ -1,10 +1,13 @@
+
 name: SauceDemo Test Suite
 
 on:
   push:
     branches: [ master ]
+
   pull_request:
     branches: [ master ]
+
   workflow_dispatch:
     inputs:
       env:
@@ -15,6 +18,7 @@ on:
         options:
           - qa
           - staging
+
       browser:
         description: 'Browser to run tests on'
         required: true
@@ -24,6 +28,16 @@ on:
           - chrome
           - firefox
           - edge
+
+      test_package:
+        description: 'Select the test package to execute'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - addToCartTests
+          - authenticationTests
 
 jobs:
   test:
@@ -59,12 +73,32 @@ jobs:
           echo "login.password=${{ secrets.LOGIN_PASSWORD }}" >> src/main/resources/config.properties
           echo "login.users=${{ secrets.LOGIN_USERS }}" >> src/main/resources/config.properties
 
-      - name: Run tests
+      - name: Run selected test package
+        env:
+          TARGET_ENV: ${{ inputs.env || 'qa' }}
+          BROWSER: ${{ inputs.browser || 'chrome' }}
+          TEST_PACKAGE: ${{ inputs.test_package || 'all' }}
         run: |
-          mvn clean test \
-            -Denv=${{ github.event.inputs.env || 'qa' }} \
-            -Dbrowser=${{ github.event.inputs.browser || 'chrome' }} \
-            -Dheadless=true
+          echo "=================================="
+          echo "SAUCEDEMO TEST EXECUTION"
+          echo "Environment: $TARGET_ENV"
+          echo "Browser: $BROWSER"
+          echo "Test Package: $TEST_PACKAGE"
+          echo "=================================="
+
+          if [ "$TEST_PACKAGE" = "all" ]; then
+            mvn clean test \
+              -Denv="$TARGET_ENV" \
+              -Dbrowser="$BROWSER" \
+              -Dheadless=true
+
+          else
+            mvn clean test \
+              -Dtest="$TEST_PACKAGE.**" \
+              -Denv="$TARGET_ENV" \
+              -Dbrowser="$BROWSER" \
+              -Dheadless=true
+          fi
 
       - name: Upload test reports as artifact
         if: always()
@@ -75,6 +109,7 @@ jobs:
             reports/
             screenshots/
           retention-days: 7
+          if-no-files-found: ignore
 
       - name: Upload surefire results as artifact
         if: always()
@@ -83,3 +118,4 @@ jobs:
           name: surefire-results
           path: target/surefire-reports/
           retention-days: 7
+          if-no-files-found: ignore
